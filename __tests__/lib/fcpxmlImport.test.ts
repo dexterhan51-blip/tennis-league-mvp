@@ -76,6 +76,13 @@ describe('parseFcpxml', () => {
     expect(r.warnings.join(' ')).toContain('경기종료 자막이 없어');
   });
 
+  it('단식은 이름 없는 기록 자막도 그 팀 한 사람에게 붙인다', () => {
+    const body = [board('100s', '0', '0', 0, 0, ['가', '다']), event('r3', '103s'), board('105s', '15', '0', 0, 0, ['가', '다'])].join('');
+    const [e] = parseFcpxml(xml(body)).events;
+    expect(e).toMatchObject({ team: 'B', kind: 'net', playerName: '다' });
+    expect(e.attribution).toBeUndefined();
+  });
+
   it('듀스에서 어드밴티지가 풀리면 상대가 딴 포인트로 본다', () => {
     const body = [board('100s', '40', '40', 0, 0), board('105s', 'AD', '40', 0, 0), board('110s', '40', '40', 0, 0)].join('');
     expect(parseFcpxml(xml(body)).pointLog.map((p) => p.winner)).toEqual(['A', 'B']);

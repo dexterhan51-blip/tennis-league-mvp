@@ -253,10 +253,13 @@ export function parseFcpxml(xml: string, fileName = ''): ImportedMatch {
     const named = title.texts.filter((x) => [...teamA, ...teamB].includes(x));
     const captionName = named.length === 1 && roster.includes(named[0]) ? named[0] : undefined;
     const serving = ['fault', 'double-fault', 'let', 'serve-winner', 'ace'].includes(kind) ? serverAt(title.t) : undefined;
-    const playerName = captionName ?? (named.length === 0 && serving && roster.includes(serving) ? serving : undefined);
+    // 단식은 팀에 한 사람뿐이라 이름 없는 자막도 그 사람 기록이다
+    const solo = roster.length === 1 && named.length === 0 ? roster[0] : undefined;
+    const playerName = captionName ?? (named.length === 0 && serving && roster.includes(serving) ? serving : solo);
     if (named.length && !captionName) warnings.push(`${Math.round(title.t)}초: 선수 이름과 팀 표시가 맞지 않아 개인 귀속을 보류했습니다.`);
     events.push({ t: Math.round(title.t * 10) / 10, team, kind,
-      ...(playerName ? { playerName, attribution: captionName ? 'caption' as const : 'server' as const } : {}),
+      ...(playerName ? { playerName } : {}),
+      ...(captionName ? { attribution: 'caption' as const } : playerName && playerName === serving ? { attribution: 'server' as const } : {}),
     });
   }
 
