@@ -1,4 +1,4 @@
-import { parseFcpxml, tallyEvents, FcpxmlImportError } from '@/lib/fcpxmlImport';
+import { parseFcpxml, parseFcpxmlAll, tallyEvents, FcpxmlImportError } from '@/lib/fcpxmlImport';
 
 const board = (offset: string, pa: string, pb: string, ga: number, gb: number, names = ['가', '나', '다', '라']) => `
   <title ref="r2" offset="${offset}" name="점수판" start="3600s" duration="5s">
@@ -150,4 +150,31 @@ it('에이스·네트코드를 구분하고 템플릿 안의 샷 코드를 읽�
   const events = parseFcpxml(xml(body)).events;
   expect(events).toMatchObject([{ kind: 'ace', playerName: '가', attribution: 'server' }, { kind: 'net-cord', playerName: '가' }, { kind: 'forehand-winner' }]);
   expect(events[2].playerName).toBeUndefined();
+});
+
+
+it('팀 문자가 뒤에 오는 새 기록 템플릿도 같은 기록으로 읽는다', () => {
+  const original = xml(game);
+  const renamed = original.replace(/name="([AB])_(\d+)_([^"]+)"/g, 'name="$2_$3_$1"');
+  expect(parseFcpxml(renamed)).toEqual(parseFcpxml(original));
+});
+
+describe('여러 경기·한 사람 이름 종료 자막', () => {
+  const end = (offset: string, vs: string, score: string, win: string) =>
+    `<title ref="r7" offset="${offset}" name="x" start="3600s" duration="1s">${[vs, score, win].map((x) => `<text><text-style ref="p">${x}</text-style></text>`).join('')}</title>`;
+
+  it('종료 자막에 한 사람 이름만 있어도 이긴 팀을 맞게 읽는다', () => {
+    const body = [board('100s', '0', '40', 0, 3), end('105s', 'vs 가', '4 : 0', '다 승리')].join('');
+    expect(parseFcpxml(xml(body))).toMatchObject({ scoreA: 0, scoreB: 4 });
+  });
+
+  it('0-0 으로 다시 시작하면 다른 경기로 나누고, 한 경기용 읽기는 멈춘다', () => {
+    const body = [
+      board('100s', '0', '0', 0, 0), board('105s', '40', '0', 3, 0), end('110s', 'vs 다 · 라', '4 : 0', '가 · 나 승리'),
+      board('115s', '0', '0', 0, 0, ['다', '라', '가', '나']), board('120s', '40', '0', 3, 0, ['다', '라', '가', '나']), end('125s', 'vs 가 · 나', '4 : 0', '다 · 라 승리'),
+    ].join('');
+    const r = parseFcpxmlAll(xml(body));
+    expect(r.map((x) => [x.teamA, x.scoreA, x.scoreB])).toEqual([[['가', '나'], 4, 0], [['다', '라'], 4, 0]]);
+    expect(() => parseFcpxml(xml(body))).toThrow('2경기가 들어');
+  });
 });

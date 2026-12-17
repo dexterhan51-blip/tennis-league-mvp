@@ -193,7 +193,15 @@ function readBoard(title: Title): Board | null {
   return null;
 }
 
+/** 경기 하나가 든 편집본. 두 경기 이상이면 섞어 읽지 않고 멈춘다 */
 export function parseFcpxml(xml: string, fileName = ''): ImportedMatch {
+  const matches = parseFcpxmlAll(xml, fileName);
+  if (matches.length > 1) throw new FcpxmlImportError(`한 파일에 ${matches.length}경기가 들어 있습니다. 경기마다 프로젝트를 나눠 내보내주세요.`);
+  return matches[0];
+}
+
+/** 편집본에 든 모든 경기. 게임 수가 0-0 으로 돌아가는 점수판부터 다음 경기로 본다 */
+export function parseFcpxmlAll(xml: string, fileName = ''): ImportedMatch[] {
   // 맥에서 만든 파일은 한글이 자모로 풀려(NFD) 저장되는 경우가 있어 먼저 합친다 — 안 그러면 '점수판' 같은 이름이 안 맞는다
   const root = parseXml(xml.normalize('NFC'));
   if (findAll(root, 'fcpxml').length === 0) throw new FcpxmlImportError('파이널컷 편집 파일(FCPXML)이 아닙니다.');
@@ -203,7 +211,20 @@ export function parseFcpxml(xml: string, fileName = ''): ImportedMatch {
   const spine = project ? findAll(project, 'spine')[0] : undefined;
   if (!project || !spine) throw new FcpxmlImportError('편집 프로젝트(타임라인)를 찾지 못했습니다.');
 
-  const titles = collectTitles(spine, effectName);
+  const all = collectTitles(spine, effectName);
+  const starts: number[] = [];
+  let games = 0;
+  for (const title of all) {
+    const board = /점수판/.test(title.effect) ? readBoard(title) : null;
+    if (!board) continue;
+    if (games > 0 && board.ga + board.gb === 0) starts.push(title.t);
+    games = board.ga + board.gb;
+  }
+  const edges = [-Infinity, ...starts, Infinity];
+  return edges.slice(0, -1).map((from, i) => parseMatch(all.filter((x) => x.t >= from && x.t < edges[i + 1]), project, fileName));
+}
+
+function parseMatch(titles: Title[], project: XmlNode, fileName: string): ImportedMatch {
   const warnings: string[] = [];
 
   // 점수판: 같은 상태가 이어 붙은 자막은 하나로 본다
@@ -243,7 +264,9 @@ export function parseFcpxml(xml: string, fileName = ''): ImportedMatch {
   };
   const events: RallyEvent[] = [];
   for (const title of titles) {
-    const m = title.effect.match(/^([AB])_\d+_(.+)$/);
+    const prefix = title.effect.match(/^([AB])_\d+_(.+)$/);
+    const suffix = title.effect.match(/^\d+_(.+)_([AB])$/);
+    const m = prefix ?? (suffix ? [suffix[0], suffix[2], suffix[1]] : null);
     if (!m) continue;
     const codeKind: Record<string, RallyEventKind> = { FH_WINNER: 'forehand-winner', BH_WINNER: 'backhand-winner', RETURN_WINNER: 'return-winner', VOLLEY_WINNER: 'volley-winner', SERVE_POINT: 'serve-winner', ACE: 'ace', NET_CORD: 'net-cord', UE: 'miss' };
     const kind = title.texts.map((text) => codeKind[text]).find(Boolean) ?? EVENT_KINDS.find(([re]) => re.test(m[2]))?.[1];
@@ -274,9 +297,13 @@ export function parseFcpxml(xml: string, fileName = ''): ImportedMatch {
         // 템플릿 이름의 승리_A는 레이아웃 이름일 뿐. 실제 승리 문구/상대 이름으로 점수 방향을 정한다.
         const winnerText = title.texts.find((x) => /승리/.test(x)) ?? '';
         const opponentText = title.texts.find((x) => /^vs\s/i.test(x)) ?? '';
-        const includesTeam = (text: string, team: string[]) => team.every((n) => text.split(/\s+|[·&,]/).includes(n));
-        const winnerA = includesTeam(winnerText, teamA) || includesTeam(opponentText, teamB);
-        const winnerB = includesTeam(winnerText, teamB) || includesTeam(opponentText, teamA);
+        // 한 사람 이름만 적은 자막도 있어, 한쪽 팀 이름만 나오면 그 팀으로 본다
+        const onlyTeam = (text: string, team: string[], other: string[]) => {
+          const words = text.split(/\s+|[·&,]/);
+          return team.some((n) => words.includes(n)) && !other.some((n) => words.includes(n));
+        };
+        const winnerA = onlyTeam(winnerText, teamA, teamB) || onlyTeam(opponentText, teamB, teamA);
+        const winnerB = onlyTeam(winnerText, teamB, teamA) || onlyTeam(opponentText, teamA, teamB);
         if (winnerA && winnerB) throw new FcpxmlImportError('경기종료 자막의 승리팀과 상대팀이 모순됩니다. 자막을 확인해주세요.');
         if (winnerA) [a, b] = [Math.max(a, b), Math.min(a, b)];
         if (winnerB) [a, b] = [Math.min(a, b), Math.max(a, b)];
